@@ -221,6 +221,12 @@ function Connection:_initialize()
     })
   end
 
+  if config.adapters.acp.opts.elicitation then
+    params.clientCapabilities = vim.tbl_extend("force", params.clientCapabilities or {}, {
+      elicitation = { form = vim.empty_dict() },
+    })
+  end
+
   local initialized = self:send_rpc_request({ method = METHODS.INITIALIZE, params = params })
   if not initialized then
     log:error("[acp::_initialize] Failed to initialize")
@@ -879,6 +885,9 @@ local DISPATCH = {
       self._active_prompt:handle_session_update(update)
     end
   end,
+  [METHODS.ELICITATION_CREATE] = function(self, m)
+    require("codecompanion.acp.elicitation").handle(self, { id = m.id, params = m.params })
+  end,
   [METHODS.SESSION_REQUEST_PERMISSION] = function(self, m)
     if self._active_prompt then
       return self._active_prompt:handle_permission_request(m.id, m.params)
@@ -1156,6 +1165,8 @@ function Connection:handle_process_exit(code, signal)
   self.session_id = nil
   self._pending_permissions = {}
   self.subagents:forget({ is_disconnected = true })
+  require("codecompanion.acp.elicitation").cancel(self, {})
+
   if self.chat then
     self.chat.acp_permissions:cancel_all()
   end

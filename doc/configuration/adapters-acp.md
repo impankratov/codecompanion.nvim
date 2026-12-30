@@ -343,6 +343,43 @@ require("codecompanion").setup({
 
 CodeCompanion then doesn't tell the agent it supports subagents, so the agent reports their work through the main conversation.
 
+## Form Elicitation
+
+ACP agents can ask for structured input through [form elicitation](https://agentclientprotocol.com/protocol/v1/elicitation), such as choosing options or confirming a decision mid-session. CodeCompanion presents each field in the chat buffer, lets you review and edit your answers and then sends them back to the agent.
+
+CodeCompanion shows each field as a question in the chat buffer, along with the agent's name and message. Boolean and choice fields offer fixed options only. Free-text and number fields take custom answers with `gc`.
+
+For multi-select lists, CodeCompanion walks through the options one by one and asks whether to include each one. Only `g1`, `g2` and `gs` are bound during that walk.
+
+| Keymap | Use |
+| --- | --- |
+| `g1` to `g9` | Pick a numbered option on a single-choice question |
+| `g1` on a multi-select option | Include the current option and move to the next |
+| `g2` on a multi-select option | Exclude the current option and move to the next |
+| `gc` | Write a custom answer on a free-text or number question |
+| `gs` | Skip an optional question (required fields are declined) or cancel on the review |
+
+After the last question, a review screen shows your answers. Choose *Submit* to send them, *Edit answers* to answer the questions again or *Decline* to refuse the request.
+
+Form elicitation is enabled by default. To disable it:
+
+```lua
+require("codecompanion").setup({
+  adapters = {
+    acp = {
+      opts = {
+        elicitation = false,
+      },
+    },
+  },
+})
+```
+
+CodeCompanion then doesn't tell the agent it supports form elicitation, so agents fall back to permission prompts for their questions.
+
+> [!NOTE]
+> Only form elicitation is supported, not URL elicitation
+
 ## Hiding Preset Adapters
 
 To list only the adapters in your own config, leaving out the built-in ones:

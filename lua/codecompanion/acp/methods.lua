@@ -1,6 +1,7 @@
 return {
   INITIALIZE = "initialize",
   AUTHENTICATE = "authenticate",
+  ELICITATION_CREATE = "elicitation/create",
   SESSION_CANCEL = "session/cancel",
   SESSION_CLOSE = "session/close",
   SESSION_LIST = "session/list",

@@ -67,6 +67,7 @@ local defaults = {
       opencode = "opencode",
       extend = nil, -- Per-adapter overrides keyed by config key e.g. { codex = { env = { OPENAI_API_KEY = "ABC-123" } } }
       opts = {
+        elicitation = true,
         show_presets = true,
         subagents = true,
       },

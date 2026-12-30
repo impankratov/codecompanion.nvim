@@ -138,6 +138,30 @@ T["ACP Connection"]["connect_and_initialize() end-to-end with real responses"] =
   h.eq(result.session_id, "4fecd096-bb15-492e-a0da-95f6b9f4145a")
 end
 
+T["ACP Connection"]["advertises form elicitation as a JSON object in initialize"] = function()
+  local encoded = child.lua_get([[(function()
+    local conn = require("codecompanion.acp").new({
+      adapter = {
+        name = "test_acp",
+        parameters = {
+          protocolVersion = 1,
+          clientCapabilities = { fs = { readTextFile = true, writeTextFile = true } },
+        },
+      },
+    })
+    conn.adapter_modified = conn.adapter
+    local sent
+    function conn:send_rpc_request(request)
+      sent = request.params
+      return { protocolVersion = 1 }
+    end
+    conn:_initialize()
+    return vim.json.encode(sent.clientCapabilities.elicitation.form)
+  end)()]])
+
+  h.eq(encoded, "{}")
+end
+
 T["ACP Connection"]["skips authenticate when agent has no auth methods"] = function()
   local result = child.lua([[
     local calls = {}

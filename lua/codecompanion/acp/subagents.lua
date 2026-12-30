@@ -133,6 +133,7 @@ end
 ---@return nil
 function Subagents:_handle_cancelled(session_id)
   self.connection:cancel_permission_requests(session_id)
+  require("codecompanion.acp.elicitation").cancel(self.connection, { session_id = session_id })
   if self.connection.chat then
     get_chat_ui().mark_cancelled(self.connection.chat, { session_id = session_id })
   end

@@ -20,8 +20,53 @@ local CONSTANTS = {
 CONSTANTS.DESC_CUSTOM_ANSWER = CONSTANTS.DESC .. ": write a custom answer"
 CONSTANTS.DESC_SKIP = CONSTANTS.DESC .. ": skip this question"
 
----Each question gets its own id so the asked and answered events can be paired
 local question_id = 0
+
+---@alias CodeCompanion.QuestionPromptCallback fun(answer: string|nil, selected?: string[])
+
+---@class CodeCompanion.QuestionPromptOpts
+---@field question table
+---@field index number
+---@field total number
+---@field title?: string
+---@field allow_custom?: boolean
+---@field callback CodeCompanion.QuestionPromptCallback
+
+---@class CodeCompanion.QuestionPromptMultiSelectBind
+---@field chat CodeCompanion.Chat
+---@field options table[]
+---@field include_line number|nil
+---@field bind fun(lhs: string, callback: function, desc: string)
+---@field finish CodeCompanion.QuestionPromptCallback
+---@field skip function
+
+---@class CodeCompanion.QuestionPromptSingleSelectBind
+---@field options table[]
+---@field bind fun(lhs: string, callback: function, desc: string)
+---@field finish fun(answer: string|nil)
+---@field custom_answer?: function
+
+---@class CodeCompanion.QuestionPromptHandlers
+---@field finish CodeCompanion.QuestionPromptCallback
+---@field custom_answer function
+---@field skip function
+---@field cancel function
+
+---@class CodeCompanion.QuestionPromptHandlersOpts
+---@field chat CodeCompanion.Chat
+---@field bufnr number
+---@field id number
+---@field overrides table[]
+---@field header string
+---@field callback CodeCompanion.QuestionPromptCallback
+
+---@class CodeCompanion.QuestionPromptBindArgs
+---@field chat CodeCompanion.Chat
+---@field question table
+---@field include_line number|nil
+---@field overrides table[]
+---@field allow_custom: boolean
+---@field handlers CodeCompanion.QuestionPromptHandlers
 
 ---@class CodeCompanion.Chat.QuestionPrompt
 local M = {}
@@ -47,13 +92,13 @@ local function include_prompt(label)
 end
 
 ---Build the markdown lines for a question
----@param opts { question: table, index: number, total: number }
+---@param opts { question: table, index: number, total: number, title?: string, allow_custom?: boolean }
 ---@return string[]
 local function build_lines(opts)
   local question = opts.question
   local options = question.options or {}
 
-  local header = fmt("**Question %d of %d**", opts.index, opts.total)
+  local header = opts.title or fmt("**Question %d of %d**", opts.index, opts.total)
   if question.multiSelect then
     header = header .. " (select multiple)"
   end
@@ -87,7 +132,9 @@ local function build_lines(opts)
   for i = 1, math.min(#options, CONSTANTS.MAX_OPTIONS) do
     table.insert(lines, fmt("- `g%d` - %s", i, format_label(options[i])))
   end
-  table.insert(lines, fmt("- `%s` - Write a custom answer", CONSTANTS.CUSTOM_ANSWER_KEY))
+  if opts.allow_custom ~= false then
+    table.insert(lines, fmt("- `%s` - Write a custom answer", CONSTANTS.CUSTOM_ANSWER_KEY))
+  end
   table.insert(lines, fmt("- `%s` - Skip this question", CONSTANTS.SKIP_KEY))
   table.insert(lines, "")
   return lines
@@ -113,7 +160,7 @@ local function add_summary(chat, opts)
 end
 
 ---Bind keymaps for a multi-select question, advancing through each option in turn
----@param prompt { chat: CodeCompanion.Chat, options: table[], include_line: number|nil, bind: fun(lhs: string, callback: function, desc: string), finish: fun(answer: string|nil), skip: function }
+---@param prompt CodeCompanion.QuestionPromptMultiSelectBind
 local function bind_multi_select(prompt)
   local selected = {}
   local option_index = 1
@@ -129,7 +176,7 @@ local function bind_multi_select(prompt)
     option_index = option_index + 1
     if option_index > #prompt.options then
       clear_include_line()
-      return prompt.finish(#selected > 0 and table.concat(selected, ", ") or nil)
+      return prompt.finish(#selected > 0 and table.concat(selected, ", ") or nil, selected)
     end
     if prompt.include_line then
       prompt.chat:update_buf_line({
@@ -151,30 +198,120 @@ local function bind_multi_select(prompt)
 end
 
 ---Bind keymaps for a single-select question
----@param prompt { options: table[], bind: fun(lhs: string, callback: function, desc: string), finish: fun(answer: string|nil), custom_answer: function }
+---@param prompt CodeCompanion.QuestionPromptSingleSelectBind
 local function bind_single_select(prompt)
   for i = 1, math.min(#prompt.options, CONSTANTS.MAX_OPTIONS) do
     prompt.bind("g" .. i, function()
       prompt.finish(prompt.options[i].label)
     end, CONSTANTS.DESC .. ": " .. prompt.options[i].label)
   end
-  prompt.bind(CONSTANTS.CUSTOM_ANSWER_KEY, prompt.custom_answer, CONSTANTS.DESC_CUSTOM_ANSWER)
+  if prompt.custom_answer then
+    prompt.bind(CONSTANTS.CUSTOM_ANSWER_KEY, prompt.custom_answer, CONSTANTS.DESC_CUSTOM_ANSWER)
+  end
+end
+
+---@param opts CodeCompanion.QuestionPromptHandlersOpts
+---@return CodeCompanion.QuestionPromptHandlers
+local function build_handlers(opts)
+  local resolved = false
+  local function take_once()
+    if resolved then
+      return false
+    end
+    resolved = true
+    for _, override in ipairs(opts.overrides) do
+      override:restore()
+    end
+    return true
+  end
+  local function finish(answer, selected)
+    if not take_once() then
+      return
+    end
+    add_summary(opts.chat, { answer = answer })
+    utils.fire("ToolQuestionAnswered", {
+      answer = answer,
+      bufnr = opts.bufnr,
+      header = opts.header,
+      id = opts.id,
+      skipped = answer == nil,
+    })
+    opts.callback(answer, selected)
+  end
+
+  local function custom_answer()
+    vim.ui.input({ prompt = "Answer: " }, function(input)
+      -- A cancelled input leaves the question active so the user can still press another key
+      if input and input ~= "" then
+        finish(input)
+      end
+    end)
+  end
+
+  local function cancel()
+    take_once()
+  end
+
+  return {
+    finish = finish,
+    custom_answer = custom_answer,
+    skip = function()
+      finish(nil)
+    end,
+    cancel = cancel,
+  }
+end
+
+---@param opts CodeCompanion.QuestionPromptBindArgs
+local function bind_question(opts)
+  local options = opts.question.options or {}
+  local handlers = opts.handlers
+  local function bind(lhs, callback, desc)
+    for _, override in ipairs(opts.overrides) do
+      override:set(lhs, callback, { desc = desc })
+    end
+  end
+  if #options == 0 then
+    bind(CONSTANTS.SKIP_KEY, handlers.skip, CONSTANTS.DESC_SKIP)
+    bind(CONSTANTS.CUSTOM_ANSWER_KEY, handlers.custom_answer, CONSTANTS.DESC_CUSTOM_ANSWER)
+    return
+  end
+  if opts.question.multiSelect then
+    return bind_multi_select({
+      chat = opts.chat,
+      options = options,
+      include_line = opts.include_line,
+      bind = bind,
+      finish = handlers.finish,
+      skip = handlers.skip,
+    })
+  end
+  bind(CONSTANTS.SKIP_KEY, handlers.skip, CONSTANTS.DESC_SKIP)
+  local custom_answer = handlers.custom_answer
+  if not opts.allow_custom then
+    custom_answer = nil
+  end
+  bind_single_select({
+    options = options,
+    bind = bind,
+    finish = handlers.finish,
+    custom_answer = custom_answer,
+  })
 end
 
 ---Present a question in the chat buffer and resolve the answer through keymaps
 ---@param chat CodeCompanion.Chat
----@param opts { question: table, index: number, total: number, callback: fun(answer: string|nil) }
----@return nil
+---@param opts CodeCompanion.QuestionPromptOpts
+---@return fun() Cancel the prompt, restoring the chat keymaps without calling back
 function M.ask(chat, opts)
   local bufnr = chat.bufnr
   if not api.nvim_buf_is_valid(bufnr) then
-    return opts.callback(nil)
+    opts.callback(nil)
+    return function() end
   end
 
   question_id = question_id + 1
   local id = question_id
-
-  local options = opts.question.options or {}
   local last_line = chat:add_buf_message({
     role = config.constants.LLM_ROLE,
     content = table.concat(build_lines(opts), "\n"),
@@ -194,64 +331,25 @@ function M.ask(chat, opts)
   end
 
   local overrides = vim.tbl_map(keymaps.Override.new, chat.prompt:get_bufnrs())
-  local resolved = false
+  local handlers = build_handlers({
+    chat = chat,
+    bufnr = bufnr,
+    id = id,
+    overrides = overrides,
+    header = opts.question.header,
+    callback = opts.callback,
+  })
 
-  local function bind(lhs, callback, desc)
-    for _, override in ipairs(overrides) do
-      override:set(lhs, callback, { desc = desc })
-    end
-  end
+  bind_question({
+    chat = chat,
+    question = opts.question,
+    include_line = last_line,
+    overrides = overrides,
+    allow_custom = opts.allow_custom ~= false,
+    handlers = handlers,
+  })
 
-  ---@param answer string|nil
-  local function finish(answer)
-    if resolved then
-      return
-    end
-    resolved = true
-    for _, override in ipairs(overrides) do
-      override:restore()
-    end
-    add_summary(chat, { answer = answer })
-    utils.fire("ToolQuestionAnswered", {
-      answer = answer,
-      bufnr = bufnr,
-      header = opts.question.header,
-      id = id,
-      skipped = answer == nil,
-    })
-    opts.callback(answer)
-  end
-
-  local function custom_answer()
-    vim.ui.input({ prompt = "Answer: " }, function(input)
-      -- A cancelled input leaves the question active so the user can still press another key
-      if input and input ~= "" then
-        finish(input)
-      end
-    end)
-  end
-
-  local function skip()
-    finish(nil)
-  end
-
-  if #options == 0 then
-    bind(CONSTANTS.SKIP_KEY, skip, CONSTANTS.DESC_SKIP)
-    bind(CONSTANTS.CUSTOM_ANSWER_KEY, custom_answer, CONSTANTS.DESC_CUSTOM_ANSWER)
-    return
-  end
-  if opts.question.multiSelect then
-    return bind_multi_select({
-      chat = chat,
-      options = options,
-      include_line = last_line,
-      bind = bind,
-      finish = finish,
-      skip = skip,
-    })
-  end
-  bind(CONSTANTS.SKIP_KEY, skip, CONSTANTS.DESC_SKIP)
-  bind_single_select({ options = options, bind = bind, finish = finish, custom_answer = custom_answer })
+  return handlers.cancel
 end
 
 return M
