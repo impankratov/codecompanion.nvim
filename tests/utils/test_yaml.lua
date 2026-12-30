@@ -22,6 +22,12 @@ T["YAML utils"] = new_set()
 
 T["YAML utils"]["decode"] = new_set()
 
+T["YAML utils"]["decode"]["reads a flow mapping as a table"] = function()
+  local decoded = decode('provider: {"order": ["anthropic", "openai"], "allow_fallbacks": false}')
+
+  h.eq({ order = { "anthropic", "openai" }, allow_fallbacks = false }, decoded.provider)
+end
+
 T["YAML utils"]["decode"]["folds a > block scalar into one line per paragraph"] = function()
   local decoded = decode("description: >\n  Fill and inspect\n  PDF forms.\n\n  Use for forms.\nname: pdf")
 
@@ -45,6 +51,15 @@ T["YAML utils"]["decode"]["strips the final newline of a >- block scalar"] = fun
   local decoded = decode("description: >-\n  Fill and inspect\n  PDF forms")
 
   h.eq("Fill and inspect PDF forms", decoded.description)
+end
+
+T["YAML utils"]["encode"] = new_set()
+
+T["YAML utils"]["encode"]["keeps every decimal place of a float"] = function()
+  local encoded = child.lua("return require('codecompanion.utils.yaml').encode(...)", { { temperature = 0.25 } })
+
+  h.eq("temperature: 0.25", encoded)
+  h.eq(0.25, decode(encoded).temperature)
 end
 
 return T

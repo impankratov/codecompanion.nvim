@@ -12,6 +12,8 @@ local constants = {
 }
 constants.PROMPT_FILETYPES = vim.list_extend(vim.deepcopy(constants.CHAT_FILETYPES), { "codecompanion_input" })
 
+local agents_dir = vim.fs.joinpath(vim.env.XDG_CONFIG_HOME or "~/.config", "agents")
+
 local defaults = {
   adapters = {
     http = {
@@ -25,6 +27,7 @@ local defaults = {
       kimi = "kimi",
       novita = "novita",
       mistral = "mistral",
+      n8n = "n8n",
       ollama = "ollama",
       openai = "openai",
       openai_legacy = "openai_legacy",
@@ -1273,6 +1276,9 @@ The user is working on a %s machine. Please respond with system specific command
         ".github/copilot-instructions.md",
         { path = "AGENT.md", parser = "claude" },
         { path = "AGENTS.md", parser = "claude" },
+        { path = ".agents/AGENTS.md", parser = "claude" },
+        { path = "~/.agents/AGENTS.md", parser = "claude" },
+        { path = vim.fs.joinpath(agents_dir, "AGENTS.md"), parser = "claude" },
         { path = "CLAUDE.md", parser = "claude" },
         { path = "CLAUDE.local.md", parser = "claude" },
         { path = "~/.claude/CLAUDE.md", parser = "claude" },
@@ -1385,7 +1391,9 @@ The user is working on a %s machine. Please respond with system specific command
     dirs = {
       "~/.config/codecompanion/skills",
       ".codecompanion/skills",
+      vim.fs.joinpath(agents_dir, "skills"),
       "~/.agents/skills",
+      ".agents/skills",
       "~/.claude/skills",
       ".claude/skills",
     },
