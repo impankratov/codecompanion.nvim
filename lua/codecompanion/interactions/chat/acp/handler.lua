@@ -1,5 +1,6 @@
 local async = require("codecompanion.utils.async")
 local config = require("codecompanion.config")
+local elicitation = require("codecompanion.acp.elicitation")
 local formatter = require("codecompanion.interactions.chat.acp.formatters")
 local log = require("codecompanion.utils.log")
 local markdown = require("codecompanion.utils.markdown")
@@ -201,6 +202,16 @@ function ACPHandler:transform_acp_commands(messages)
   return transformed
 end
 
+---Cancel the main session's turn requests, keeping those of subagents that may still be working
+---@param chat CodeCompanion.Chat
+---@return nil
+local function cancel_turn_prompts(chat)
+  chat.acp_permissions:cancel_turn_requests()
+  if chat.acp_connection then
+    elicitation.cancel(chat.acp_connection, { session_id = chat.acp_connection.session_id })
+  end
+end
+
 ---Create and configure the prompt request with all handlers
 ---@param payload table
 ---@return table Request object
@@ -232,7 +243,7 @@ function ACPHandler:create_and_send_prompt(payload)
       self:handle_error(error)
     end)
     :on_cancel(function()
-      self.chat.acp_permissions:cancel_turn_requests()
+      cancel_turn_prompts(self.chat)
     end)
     :with_options({ bufnr = self.chat.bufnr, interaction = "chat" })
     :send()
@@ -377,7 +388,7 @@ end
 ---Handle the prompt response when it's complete
 ---@return nil
 function ACPHandler:handle_complete()
-  self.chat.acp_permissions:cancel_turn_requests()
+  cancel_turn_prompts(self.chat)
 
   if not self.chat.status or self.chat.status == "" then
     self.chat.status = "success"
@@ -390,7 +401,7 @@ end
 ---@param error string
 ---@return nil
 function ACPHandler:handle_error(error)
-  self.chat.acp_permissions:cancel_turn_requests()
+  cancel_turn_prompts(self.chat)
 
   self.chat.status = "error"
   log:error("[ACP::Handler] %s", error)

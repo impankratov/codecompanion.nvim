@@ -851,6 +851,115 @@ T["ACPHandler"]["Permission Queue"]["clears queue on error"] = function()
   h.eq({ "tool_1", "tool_2" }, result.rejected)
 end
 
+T["ACPHandler"]["Elicitation"] = new_set()
+
+local elicitation_fixture = [[
+  local function setup_open_elicitation()
+    local chat = h.setup_chat_buffer({}, {
+      name = "test_acp",
+      config = {
+        name = "test_acp",
+        type = "acp",
+        handlers = { form_messages = function(a, m) return m end },
+      },
+    })
+    chat.done = function() end
+    chat.add_buf_message = function() end
+
+    local conn = mocks_acp.new({ session_id = "test-session-123" })
+    conn.session_id = "test-session-123"
+    conn.chat = chat
+    chat.acp_connection = conn
+
+    local sent = {}
+    conn.write_message = function(_, data)
+      table.insert(sent, vim.json.decode(data))
+      return true
+    end
+
+    local handler = require("codecompanion.interactions.chat.acp.handler").new(chat)
+    handler:create_and_send_prompt({ messages = {} })
+
+    conn:handle_incoming_request_or_notification({
+      jsonrpc = "2.0",
+      id = 71,
+      method = "elicitation/create",
+      params = {
+        sessionId = "test-session-123",
+        mode = "form",
+        requestedSchema = {
+          type = "object",
+          properties = { choice = { type = "string", title = "Choice", enum = { "a", "b" } } },
+          required = { "choice" },
+        },
+      },
+    })
+
+    local open_cb
+    vim.wait(2000, function()
+      for _, map in ipairs(vim.api.nvim_buf_get_keymap(chat.bufnr, "n")) do
+        if map.lhs == "g1" and map.desc and map.desc:find("CodeCompanion question", 1, true) == 1 then
+          open_cb = map.callback
+          return true
+        end
+      end
+      return false
+    end, 20)
+    assert(open_cb, "Expected elicitation question keymap to be set")
+
+    return { chat = chat, handler = handler, sent = sent, builder = _G.last_prompt_request }
+  end
+
+  local function elicitation_outcome(env)
+    local response
+    for _, msg in ipairs(env.sent) do
+      if msg.id == 71 then
+        response = msg
+      end
+    end
+    local maps = 0
+    for _, map in ipairs(vim.api.nvim_buf_get_keymap(env.chat.bufnr, "n")) do
+      if map.desc and map.desc:find("CodeCompanion question", 1, true) == 1 then
+        maps = maps + 1
+      end
+    end
+    return { result = response and response.result, question_maps = maps }
+  end
+]]
+
+T["ACPHandler"]["Elicitation"]["cancels an open form and restores keymaps when the prompt is cancelled"] = function()
+  local result = child.lua(elicitation_fixture .. [[
+    local env = setup_open_elicitation()
+    env.builder:cancel()
+    return elicitation_outcome(env)
+  ]])
+
+  h.eq(result.result, { action = "cancel" })
+  h.eq(result.question_maps, 0)
+end
+
+T["ACPHandler"]["Elicitation"]["cancels an open form and restores keymaps when the prompt completes"] = function()
+  local result = child.lua(elicitation_fixture .. [[
+    local env = setup_open_elicitation()
+    env.handler:handle_complete()
+    return elicitation_outcome(env)
+  ]])
+
+  h.eq(result.result, { action = "cancel" })
+  h.eq(result.question_maps, 0)
+end
+
+T["ACPHandler"]["Elicitation"]["cancels an open form and restores keymaps when the prompt errors"] = function()
+  local result = child.lua(elicitation_fixture .. [[
+    local env = setup_open_elicitation()
+    env.handler:handle_error("boom")
+    return elicitation_outcome(env)
+  ]])
+
+  h.eq(result.result, { action = "cancel" })
+  h.eq(result.question_maps, 0)
+end
+
 T["ACPHandler"]["Config Options"] = new_set()
 
 T["ACPHandler"]["Config Options"]["updates metadata with config options"] = function()
