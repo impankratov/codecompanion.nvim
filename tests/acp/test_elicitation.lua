@@ -576,14 +576,46 @@ T["Elicitation"]["answers a multi-question Kimi-shaped schema with q0 and q1 key
   })
 end
 
-T["Elicitation"]["uses the request message lines as question text when properties only carry header titles"] = function()
+T["Elicitation"]["DOES NOT offer a custom answer on the review screen"] = function()
+  local result = child.lua([[
+    send_elicitation(61, {
+      requestedSchema = {
+        type = "object",
+        properties = {
+          choice = { type = "string", title = "Choice", enum = { "a", "b" } },
+        },
+        required = { "choice" },
+      },
+    })
+
+    local pick_cb = press("g1")
+    local review_g1 = _G.wait_for_keymap("g1", pick_cb)
+    local gc_found = false
+    for _, map in ipairs(vim.api.nvim_buf_get_keymap(chat.bufnr, "n")) do
+      if map.lhs == "gc" and map.desc and map.desc:find("CodeCompanion question", 1, true) == 1 then
+        gc_found = true
+      end
+    end
+
+    review_g1()
+    return { gc = gc_found, response = _G.find_response(61) }
+  ]])
+
+  h.eq(result.gc, false)
+  h.eq(result.response.result, {
+    action = "accept",
+    content = { choice = "a" },
+  })
+end
+
+T["Elicitation"]["renders fields from schema descriptions without replacing them from message lines"] = function()
   child.lua([[
     send_elicitation(60, {
       message = "Which test color?\nWhich test size?",
       requestedSchema = {
         type = "object",
         properties = {
-          q0 = { type = "string", title = "TestColor", enum = { "Red", "Green" } },
+          q0 = { type = "string", title = "TestColor", description = "Preferred color", enum = { "Red", "Green" } },
           q1 = { type = "string", title = "TestSize", enum = { "Small", "Medium" } },
         },
         required = { "q0", "q1" },
@@ -606,9 +638,7 @@ T["Elicitation"]["uses the request message lines as question text when propertie
     end
   end)()]])
 
-  h.eq(body_line, "Which test color?")
-  local occurrences = child.lua_get([[select(2, _G.buffer_text():gsub("Which test color%?", ""))]])
-  h.eq(occurrences, 1)
+  h.eq(body_line, "Preferred color")
 end
 
 return T

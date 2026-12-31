@@ -171,17 +171,6 @@ local function build_fields(schema)
   end, keys)
 end
 
----@param opts { message?: string, count: number }
----@return string[]|nil
-local function extract_message_questions(opts)
-  if not opts.message or opts.count == 0 then
-    return nil
-  end
-  local lines = vim.split(opts.message, "\n", { trimempty = true })
-  -- Kimi puts short headers in property titles and joins full question texts into message
-  return #lines == opts.count and lines or nil
-end
-
 ---@param value any
 ---@return string
 local function format_value(value)
@@ -212,6 +201,7 @@ local function ask_review(chat, opts)
   local total = #opts.fields
   local cancel_prompt = question_prompt.ask(chat, {
     title = "**Review answers**",
+    allow_custom = false,
     index = total,
     total = total,
     question = {
@@ -306,17 +296,6 @@ local function run_form(chat, opts)
   ask_index(1)
 end
 
----@param opts { schema: table, message?: string }
----@return { fields: table[], texts?: string[] }
-local function build_form_fields(opts)
-  local fields = build_fields(opts.schema)
-  local texts = extract_message_questions({ message = opts.message, count = #fields })
-  for i, text in ipairs(texts or {}) do
-    fields[i].question.question = text
-  end
-  return { fields = fields, texts = texts }
-end
-
 ---@param chat CodeCompanion.Chat
 ---@param opts { adapter: table, message?: string }
 local function add_intro_message(chat, opts)
@@ -359,14 +338,9 @@ local function start_form(connection, opts)
     if item.done then
       return
     end
-    local form = build_form_fields({ schema = params.requestedSchema, message = params.message })
-    local intro_message
-    if not form.texts then
-      intro_message = params.message
-    end
-    add_intro_message(chat, { adapter = connection.adapter, message = intro_message })
+    add_intro_message(chat, { adapter = connection.adapter, message = params.message })
     run_form(chat, {
-      fields = form.fields,
+      fields = build_fields(params.requestedSchema),
       required = required,
       on_prompt = function(cancel_prompt)
         item.cancel_prompt = cancel_prompt
